@@ -271,7 +271,9 @@ def demo():
     if options.grammar:
         gramfile = options.grammar
     if options.model:
-        exec("import %s as model" % options.model)
+        import importlib
+
+        model = importlib.import_module(options.model)
 
     if sents is None:
         sents = read_sents(sentsfile)

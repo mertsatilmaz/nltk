@@ -23,6 +23,56 @@ except ImportError:
 from nltk.parse import DependencyEvaluator, DependencyGraph, ParserI
 
 
+class _RestrictedUnpickler(pickle.Unpickler):
+    """Unpickler that blocks arbitrary code execution.
+
+    Only classes from numpy, scipy, sklearn and safe builtins are
+    allowed.  This prevents the classic pickle RCE gadgets that rely on
+    importing *os*, *subprocess*, *sys*, etc.
+    """
+
+    _SAFE_MODULE_PREFIXES = (
+        "sklearn.",
+        "numpy",
+        "scipy.",
+        "collections",
+        "copyreg",
+        "_codecs",
+    )
+
+    _BLOCKED_BUILTINS = frozenset(
+        {
+            "eval",
+            "exec",
+            "compile",
+            "__import__",
+            "globals",
+            "locals",
+            "getattr",
+            "setattr",
+            "delattr",
+            "open",
+            "input",
+            "breakpoint",
+        }
+    )
+
+    def find_class(self, module, name):
+        if module == "builtins":
+            if name in self._BLOCKED_BUILTINS:
+                raise pickle.UnpicklingError(
+                    f"Unpickling blocked: builtins.{name} is not allowed"
+                )
+            return super().find_class(module, name)
+
+        if any(module.startswith(p) for p in self._SAFE_MODULE_PREFIXES):
+            return super().find_class(module, name)
+
+        raise pickle.UnpicklingError(
+            f"Unpickling blocked: {module}.{name} is not from an allowed module"
+        )
+
+
 class Configuration:
     """
     Class for holding configuration which is the partial analysis of the input sentence.
@@ -551,8 +601,9 @@ class TransitionParser(ParserI):
         :return: list (DependencyGraph) with the 'head' and 'rel' information
         """
         result = []
-        # First load the model
-        model = pickle.load(open(modelFile, "rb"))
+        # First load the model (restricted unpickler to block RCE gadgets)
+        with open(modelFile, "rb") as _mf:
+            model = _RestrictedUnpickler(_mf).load()
         operation = Transition(self._algorithm)
 
         for depgraph in depgraphs:
